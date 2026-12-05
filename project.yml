@@ -1,0 +1,32 @@
+name: Guiwu
+options:
+  bundleIdPrefix: com.madao
+targets:
+  Guiwu:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Guiwu
+        excludes:
+          - "Info.plist"
+    # 注意：不要写 info: 块——一旦写了，XcodeGen 每次 generate 都会
+    # 用 properties+默认值重写 Guiwu/Info.plist，源文件里的版本号全被丢掉。
+    # 手写 Info.plist 是唯一真相来源，靠下面 settings 里的 INFOPLIST_FILE 引用它。
+    scheme:
+      build:
+        targets:
+          Guiwu: all
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.madao.guiwu
+      INFOPLIST_FILE: Guiwu/Info.plist
+      CODE_SIGN_STYLE: Manual
+      CODE_SIGNING_ALLOWED: NO
+      CODE_SIGNING_REQUIRED: NO
+      CODE_SIGN_IDENTITY: ""
+      DEVELOPMENT_TEAM: ""
+      CURRENT_PROJECT_VERSION: 1
+      MARKETING_VERSION: 1.0.0
+      SWIFT_VERSION: "5.9"
+      ENABLE_BITCODE: NO
+      GENERATE_INFOPLIST_FILE: NO
