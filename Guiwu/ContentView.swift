@@ -9,6 +9,10 @@ enum SortOption: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private enum Tab: Equatable {
+    case items, mine
+}
+
 struct ContentView: View {
     @EnvironmentObject private var store: ItemStore
     @State private var searchText = ""
@@ -18,6 +22,9 @@ struct ContentView: View {
     @State private var editingItem: GuiwuItem?
     @State private var itemToDelete: GuiwuItem?
     @State private var showingDeleteConfirm = false
+    @State private var showingFilter = false
+    @State private var hideAmounts = false
+    @State private var tab: Tab = .items
 
     private var filteredItems: [GuiwuItem] {
         var list = store.items
@@ -40,11 +47,44 @@ struct ContentView: View {
         return list
     }
 
+    private var activeFilterCount: Int { selectedCategory == nil ? 0 : 1 }
+
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            if tab == .items {
+                itemsView
+            } else {
+                MyView()
+            }
+            tabBar
+        }
+        .sheet(isPresented: $showingAdd) {
+            ItemFormView(item: nil)
+        }
+        .sheet(item: $editingItem) { item in
+            ItemFormView(item: item)
+        }
+        .sheet(isPresented: $showingFilter) {
+            FilterView(selectedCategory: $selectedCategory)
+        }
+        .alert("删除这件物品？", isPresented: $showingDeleteConfirm, presenting: itemToDelete) { item in
+            Button("删除", role: .destructive) {
+                store.delete(item)
+            }
+            Button("取消", role: .cancel) {}
+        } message: { item in
+            Text("将删除「\(item.name)」，此操作不可恢复。")
+        }
+    }
+
+    // MARK: - Items tab
+
+    private var itemsView: some View {
+        ScrollView {
+            VStack(spacing: 12) {
                 summaryCard
                 categoryChips
+                searchBar
                 if store.items.isEmpty {
                     emptyState
                 } else if filteredItems.isEmpty {
@@ -52,141 +92,188 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                         .padding(.top, 60)
                 } else {
-                    List {
-                        ForEach(filteredItems) { item in
-                            ItemRow(item: item)
-                                .contentShape(Rectangle())
-                                .onTapGesture { editingItem = item }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        itemToDelete = item
-                                        showingDeleteConfirm = true
-                                    } label: {
-                                        Label("删除", systemImage: "trash")
-                                    }
+                    ForEach(filteredItems) { item in
+                        ItemCard(item: item, hideAmounts: hideAmounts)
+                            .onTapGesture { editingItem = item }
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    itemToDelete = item
+                                    showingDeleteConfirm = true
+                                } label: {
+                                    Label("删除", systemImage: "trash")
                                 }
-                        }
-                    }
-                    .listStyle(.plain)
-                }
-            }
-            .navigationTitle("归物")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "搜索物品")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("排序", selection: $sort) {
-                            ForEach(SortOption.allCases) { option in
-                                Text(option.rawValue).tag(option)
                             }
-                        }
-                    } label: {
-                        Label("排序", systemImage: "arrow.up.arrow.down")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingAdd = true
-                    } label: {
-                        Image(systemName: "plus")
                     }
                 }
             }
-            .sheet(isPresented: $showingAdd) {
-                ItemFormView(item: nil)
-            }
-            .sheet(item: $editingItem) { item in
-                ItemFormView(item: item)
-            }
-            .alert("删除这件物品？", isPresented: $showingDeleteConfirm, presenting: itemToDelete) { item in
-                Button("删除", role: .destructive) {
-                    store.delete(item)
-                }
-                Button("取消", role: .cancel) {}
-            } message: { item in
-                Text("将删除「\(item.name)」，此操作不可恢复。")
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
     }
 
+    /// Blue summary card, like the original: top row count + filter/sort,
+    /// thin divider, then total assets / daily cost in big white type.
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 0) {
             HStack {
                 Text("共 \(store.items.count) 件物品")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Button {
+                    hideAmounts.toggle()
+                } label: {
+                    Image(systemName: hideAmounts ? "eye.slash" : "eye")
+                        .foregroundStyle(.white.opacity(0.9))
+                }
                 Spacer()
+                Button {
+                    showingFilter = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("筛选")
+                        if activeFilterCount > 0 {
+                            Text("\(activeFilterCount)")
+                                .font(.caption2)
+                                .fontWeight(.bold)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(.white)
+                                .foregroundStyle(Color.blue)
+                                .clipShape(Capsule())
+                        }
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.white.opacity(0.22))
+                    .foregroundStyle(.white)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                Menu {
+                    Picker("排序", selection: $sort) {
+                        ForEach(SortOption.allCases) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                } label: {
+                    Text("排序")
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.white.opacity(0.22))
+                        .foregroundStyle(.white)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
             }
+            Divider()
+                .background(.white.opacity(0.4))
+                .padding(.vertical, 14)
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("总资产")
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.85))
-                    Text("¥\(store.totalAssets, specifier: "%.2f")")
-                        .font(.title2)
+                    Text(hideAmounts ? "¥ ••••" : "¥\(store.totalAssets, specifier: "%.2f")")
+                        .font(.title)
                         .fontWeight(.bold)
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                 }
                 Spacer()
                 Divider()
-                    .background(.white.opacity(0.5))
+                    .background(.white.opacity(0.4))
+                    .frame(height: 44)
                 Spacer()
                 VStack(alignment: .leading, spacing: 4) {
                     Text("日均成本")
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.85))
-                    Text("¥\(store.totalDailyCost, specifier: "%.2f")/天")
-                        .font(.title2)
+                    Text(hideAmounts ? "¥ ••••/天" : "¥\(store.totalDailyCost, specifier: "%.2f")/天")
+                        .font(.title)
                         .fontWeight(.bold)
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                 }
             }
         }
-        .padding()
-        .background(Color.blue)
+        .padding(16)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.05, green: 0.55, blue: 1.0), Color(red: 0.1, green: 0.65, blue: 0.95)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        )
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal)
-        .padding(.top, 8)
     }
 
+    /// Category chips — each with its own coloured SF Symbol,
+    /// tinted background when off, solid colour when selected.
     private var categoryChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip(title: "全部", selected: selectedCategory == nil) {
+                chipButton(
+                    title: "全部",
+                    symbol: "square.grid.2x2.fill",
+                    color: .blue,
+                    selected: selectedCategory == nil
+                ) {
                     selectedCategory = nil
                 }
                 ForEach(ItemCategory.allCases) { category in
-                    chip(title: "\(category.icon) \(category.rawValue)", selected: selectedCategory == category) {
+                    chipButton(
+                        title: category.rawValue,
+                        symbol: category.sfSymbol,
+                        color: category.color,
+                        selected: selectedCategory == category
+                    ) {
                         selectedCategory = category
                     }
                 }
             }
-            .padding(.horizontal)
-            .padding(.vertical, 10)
+            .padding(.vertical, 2)
         }
     }
 
-    private func chip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func chipButton(title: String, symbol: String, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.subheadline)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(selected ? Color.blue : Color(.systemGray5))
-                .foregroundStyle(selected ? .white : .primary)
-                .clipShape(Capsule())
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.caption)
+                Text(title)
+                    .font(.subheadline)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(selected ? color : color.opacity(0.13))
+            .foregroundStyle(selected ? .white : color)
+            .clipShape(Capsule())
         }
         .buttonStyle(.plain)
     }
 
+    private var searchBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("搜索物品", text: $searchText)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color(.systemGray6))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
     private var emptyState: some View {
         VStack(spacing: 16) {
-            Text("📦")
-                .font(.system(size: 56))
+            ItemIconView(kind: .box, size: 72)
             Text("还没有物品")
                 .font(.headline)
-            Text("点右上角 + 添加第一件物品，\n价格和买入日期填好，日均成本自动算。")
+            Text("点下面中间的 + 添加第一件物品，\n价格和买入日期填好，日均成本自动算。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -201,44 +288,212 @@ struct ContentView: View {
                     .clipShape(Capsule())
             }
         }
-        .padding(.top, 80)
+        .padding(.top, 60)
+    }
+
+    // MARK: - Bottom tab bar: 物品 / big blue + / 我的
+
+    private var tabBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack {
+                Spacer()
+                tabButton(title: "物品", symbol: "house.fill", selected: tab == .items) {
+                    tab = .items
+                }
+                Spacer()
+                Button {
+                    showingAdd = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.title2)
+                        .fontWeight(.bold)
+                        .foregroundStyle(.white)
+                        .frame(width: 56, height: 56)
+                        .background(Color.blue)
+                        .clipShape(Circle())
+                        .shadow(color: .blue.opacity(0.35), radius: 6, x: 0, y: 3)
+                }
+                .buttonStyle(.plain)
+                .offset(y: -12)
+                Spacer()
+                tabButton(title: "我的", symbol: "face.smiling", selected: tab == .mine) {
+                    tab = .mine
+                }
+                Spacer()
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+            .background(.white)
+        }
+    }
+
+    private func tabButton(title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.title3)
+                Text(title)
+                    .font(.caption)
+            }
+            .foregroundStyle(selected ? Color.blue : Color(.systemGray))
+        }
+        .buttonStyle(.plain)
     }
 }
 
-struct ItemRow: View {
-    let item: GuiwuItem
+// MARK: - Green item card
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
+struct ItemCard: View {
+    let item: GuiwuItem
+    var hideAmounts = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(item.category.icon)
-                .font(.title2)
-                .frame(width: 44, height: 44)
-                .background(Color(.systemGray6))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 14) {
+            ItemIconView(kind: item.iconKind, size: 56)
+            VStack(alignment: .leading, spacing: 5) {
                 Text(item.name)
                     .font(.headline)
+                    .foregroundStyle(.white)
                     .lineLimit(1)
-                Text("¥\(item.price, specifier: "%.2f")  ·  ¥\(item.dailyCost, specifier: "%.2f")/天")
+                Text(hideAmounts ? "¥ ••••  ••••/天" : "¥\(item.price, specifier: "%.2f")  ¥\(item.dailyCost, specifier: "%.2f")/天")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text("\(Self.dateFormatter.string(from: item.purchaseDate)) 购入")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.92))
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 4) {
-                Text("\(item.daysHeld)天")
-                    .font(.title3)
-                    .fontWeight(.semibold)
+            HStack(alignment: .lastTextBaseline, spacing: 1) {
+                Text("\(item.daysHeld)")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("天")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.9))
             }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(Color(red: 0.36, green: 0.72, blue: 0.45))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+// MARK: - Filter sheet
+
+struct FilterView: View {
+    @EnvironmentObject private var store: ItemStore
+    @Environment(\.dismiss) private var dismiss
+    @Binding var selectedCategory: ItemCategory?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                filterRow(title: "全部", symbol: "square.grid.2x2.fill", color: .blue, count: store.items.count, selected: selectedCategory == nil) {
+                    selectedCategory = nil
+                    dismiss()
+                }
+                ForEach(ItemCategory.allCases) { category in
+                    let count = store.items.filter { $0.category == category }.count
+                    filterRow(title: category.rawValue, symbol: category.sfSymbol, color: category.color, count: count, selected: selectedCategory == category) {
+                        selectedCategory = category
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("筛选")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func filterRow(title: String, symbol: String, color: Color, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Image(systemName: symbol)
+                    .foregroundStyle(color)
+                    .frame(width: 24)
+                Text(title)
+                Spacer()
+                Text("\(count) 件")
+                    .foregroundStyle(.secondary)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(color)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Mine tab
+
+struct MyView: View {
+    @EnvironmentObject private var store: ItemStore
+    @State private var showingClearConfirm = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(spacing: 8) {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 56))
+                        .foregroundStyle(Color.blue)
+                    Text("我的")
+                        .font(.title2)
+                        .fontWeight(.bold)
+                    Text("数据只存在本机，不上传")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 32)
+                VStack(spacing: 0) {
+                    statRow(label: "物品", value: "\(store.items.count) 件")
+                    Divider().padding(.leading, 16)
+                    statRow(label: "总资产", value: "¥\(store.totalAssets, specifier: "%.2f")")
+                    Divider().padding(.leading, 16)
+                    statRow(label: "日均成本", value: "¥\(store.totalDailyCost, specifier: "%.2f")/天")
+                    Divider().padding(.leading, 16)
+                    statRow(label: "版本", value: "归物 1.0.1")
+                }
+                .background(Color(.systemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.systemGray5)))
+                Button(role: .destructive) {
+                    showingClearConfirm = true
+                } label: {
+                    Text("清空全部数据")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color(.systemGray6))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .disabled(store.items.isEmpty)
+            }
+            .padding(.horizontal, 16)
+        }
+        .alert("清空全部数据？", isPresented: $showingClearConfirm) {
+            Button("清空", role: .destructive) {
+                store.items = []
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将删除全部 \(store.items.count) 件物品，此操作不可恢复。")
+        }
+    }
+
+    private func statRow(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value)
+                .fontWeight(.semibold)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 }

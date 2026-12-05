@@ -11,6 +11,7 @@ struct ItemFormView: View {
     @State private var purchaseDate: Date
     @State private var category: ItemCategory
     @State private var note: String
+    @State private var showingDeleteConfirm = false
 
     init(item: GuiwuItem?) {
         self.existing = item
@@ -46,7 +47,7 @@ struct ItemFormView: View {
                     DatePicker("买入日期", selection: $purchaseDate, in: ...Date(), displayedComponents: .date)
                     Picker("分类", selection: $category) {
                         ForEach(ItemCategory.allCases) { cat in
-                            Text("\(cat.icon) \(cat.rawValue)").tag(cat)
+                            Label(cat.rawValue, systemImage: cat.sfSymbol).tag(cat)
                         }
                     }
                 }
@@ -63,9 +64,30 @@ struct ItemFormView: View {
                         }
                     }
                 }
+                if existing != nil {
+                    Section {
+                        Button(role: .destructive) {
+                            showingDeleteConfirm = true
+                        } label: {
+                            Text("删除这件物品")
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                    }
+                }
             }
             .navigationTitle(existing == nil ? "添加物品" : "编辑物品")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("删除这件物品？", isPresented: $showingDeleteConfirm) {
+                Button("删除", role: .destructive) {
+                    if let item = existing {
+                        store.delete(item)
+                    }
+                    dismiss()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("此操作不可恢复。")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
