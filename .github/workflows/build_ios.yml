@@ -1,0 +1,71 @@
+name: Build Guiwu IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Build Guiwu IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check Xcode environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen and generate project
+        run: |
+          brew install xcodegen || true
+          xcodegen --version
+          rm -rf Guiwu.xcodeproj
+          xcodegen generate
+          ls -la Guiwu.xcodeproj
+          xcodebuild -list -project Guiwu.xcodeproj
+
+      - name: Build Release app bundle
+        run: |
+          xcodebuild build \
+            -project Guiwu.xcodeproj \
+            -scheme Guiwu \
+            -destination "generic/platform=iOS" \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO > xcodebuild_raw.log 2>&1 || (
+              grep -E "error:" xcodebuild_raw.log | head -n 30 | while read -r line; do
+                echo "::error title=XcodeBuildError::$line"
+              done
+              tail -n 80 xcodebuild_raw.log
+              exit 1
+            )
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            APP_PATH=$(find build -name "*.app" -type d | head -n 1)
+          fi
+          echo "App: $APP_PATH"
+          cp -r "$APP_PATH" Payload/
+          zip -r -q Guiwu.ipa Payload
+          ls -lh Guiwu.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Guiwu-iOS-IPA
+          path: Guiwu.ipa
+          retention-days: 14
