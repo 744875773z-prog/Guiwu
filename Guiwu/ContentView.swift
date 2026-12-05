@@ -110,6 +110,12 @@ struct ContentView: View {
             .padding(.top, 8)
             .padding(.bottom, 16)
         }
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.94, green: 0.97, blue: 1.0), Color(red: 0.93, green: 0.96, blue: 0.94)],
+                startPoint: .top, endPoint: .bottom
+            )
+        )
     }
 
     /// Blue summary card, like the original: top row count + filter/sort,
@@ -350,30 +356,40 @@ struct ItemCard: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ItemIconView(kind: item.iconKind, size: 56)
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(item.category.color.opacity(0.12))
+                    .frame(width: 56, height: 56)
+                ItemIconView(kind: item.iconKind, size: 56)
+            }
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.name)
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(hideAmounts ? "¥ ••••  ••••/天" : "¥\(item.price, specifier: "%.2f")  ¥\(item.dailyCost, specifier: "%.2f")/天")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(.secondary)
             }
             Spacer()
             HStack(alignment: .lastTextBaseline, spacing: 1) {
                 Text("\(item.daysHeld)")
                     .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Text("天")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(Color(red: 0.36, green: 0.72, blue: 0.45))
+        .background(.ultraThinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.white.opacity(0.6), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.06), radius: 6, x: 0, y: 2)
     }
 }
 
@@ -453,9 +469,9 @@ struct MyView: View {
                 VStack(spacing: 0) {
                     statRow(label: "物品", value: "\(store.items.count) 件")
                     Divider().padding(.leading, 16)
-                    statRow(label: "总资产", value: "¥\(store.totalAssets, specifier: "%.2f")")
+                    statRow(label: "总资产", value: String(format: "¥%.2f", store.totalAssets))
                     Divider().padding(.leading, 16)
-                    statRow(label: "日均成本", value: "¥\(store.totalDailyCost, specifier: "%.2f")/天")
+                    statRow(label: "日均成本", value: String(format: "¥%.2f/天", store.totalDailyCost))
                     Divider().padding(.leading, 16)
                     statRow(label: "版本", value: "归物 1.0.1")
                 }
