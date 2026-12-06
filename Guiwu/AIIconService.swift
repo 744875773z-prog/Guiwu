@@ -39,6 +39,11 @@ import SwiftUI
 ///   gpt-5.5 is a text model, so /images/generations rejects it (403).
 /// - Generation/list errors now distinguish 401 / 403 / 404 / 429 and
 ///   include the provider's own error message (first 200 chars).
+/// - Verified 2026-12-06: WawAPI's public docs have no image generation
+///   at all (no /v1/images/generations, no image models — only
+///   POST /v1/responses is fully documented). A 403/404 from a custom
+///   gateway on the image endpoint therefore says the gateway may not
+///   support image generation and suggests Gemini official instead.
 enum AIProvider: String, CaseIterable, Identifiable {
     case gemini = "Gemini"
     case openai = "OpenAI"
@@ -80,21 +85,21 @@ enum AIProvider: String, CaseIterable, Identifiable {
         case .custom: return nil
         }
     }
-}
 
-/// Normalize an OpenAI-compatible base URL: a bare host such as
-/// https://wawapii.com (no version path) gets /v1 appended, because
-/// /models and /images/generations live under /v1. A base that already
-/// has a version path (/v1, /api/v3, …) is left untouched.
-static func normalizedBaseURL(_ raw: String) -> String {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return trimmed }
-    let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    if path.isEmpty {
-        return trimmed + "/v1"
+    /// Normalize an OpenAI-compatible base URL: a bare host such as
+    /// https://wawapii.com (no version path) gets /v1 appended, because
+    /// /models and /images/generations live under /v1. A base that already
+    /// has a version path (/v1, /api/v3, …) is left untouched.
+    static func normalizedBaseURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return trimmed }
+        let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if path.isEmpty {
+            return trimmed + "/v1"
+        }
+        return trimmed
     }
-    return trimmed
 }
 
 final class AIIconService: ObservableObject {
@@ -586,7 +591,7 @@ final class AIIconService: ObservableObject {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw AIIconError(message: Self.httpErrorMessage(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data))
+            throw AIIconError(message: Self.httpErrorMessage(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data, provider: provider))
         }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let items = json["data"] as? [[String: Any]],
@@ -614,21 +619,33 @@ final class AIIconService: ObservableObject {
         """
     }
 
-    private static func httpErrorMessage(status: Int, data: Data) -> String {
+    private static func httpErrorMessage(status: Int, data: Data, provider: AIProvider = .openai) -> String {
         let detail = Self.providerErrorSnippet(data: data)
+        // Verified (2026-12-06): WawAPI's public docs have no image
+        // generation at all — no /v1/images/generations endpoint and no
+        // image models (its 7 listed models are all text/chat, the only
+        // fully documented endpoint is POST /v1/responses). So a 403/404
+        // from a custom gateway on the image endpoint usually means the
+        // gateway simply does not offer image generation — not a bad key.
+        let gatewayHint: String
+        if provider == .custom && (status == 403 || status == 404) {
+            gatewayHint = "。该中转站可能不支持图像生成（例如 WawAPI 公开文档无生图接口），建议换 Gemini 官方，免费 Key 在 Google AI Studio 申请，模型 gemini-2.5-flash-image"
+        } else {
+            gatewayHint = ""
+        }
         switch status {
         case 400:
-            return "请求被拒（400）：模型名或参数不对，检查模型是不是可出图的\(detail)"
+            return "请求被拒（400）：模型名或参数不对，检查模型是不是可出图的\(detail)\(gatewayHint)"
         case 401:
             return "Key 无效（401）：Key 填错或已失效，重新复制保存\(detail)"
         case 403:
-            return "没权限（403）：Key 没有该模型的权限，或该模型没开通、余额不足，去服务商控制台检查 Key 权限、模型开通和余额\(detail)"
+            return "没权限（403）：Key 没有该模型的权限，或该模型没开通、余额不足，去服务商控制台检查 Key 权限、模型开通和余额\(detail)\(gatewayHint)"
         case 404:
-            return "接口或模型不存在（404）：检查 Base URL 是否带 /v1、模型名是否正确\(detail)"
+            return "接口或模型不存在（404）：检查 Base URL 是否带 /v1、模型名是否正确\(detail)\(gatewayHint)"
         case 429:
             return "请求太快被限流了（429），等一会儿再试"
         default:
-            return "生成失败（HTTP \(status)）\(detail)"
+            return "生成失败（HTTP \(status)）\(detail)\(gatewayHint)"
         }
     }
 }
