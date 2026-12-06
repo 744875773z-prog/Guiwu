@@ -502,7 +502,7 @@ struct MyView: View {
                     Divider().padding(.leading, 16)
                     statRow(label: "AI 图标", value: "\(aiIcons.generatedIDs.count) 张")
                     Divider().padding(.leading, 16)
-                    statRow(label: "版本", value: "归物 1.0.4")
+                    statRow(label: "版本", value: "归物 1.0.5")
                 }
                 .background(Color(.systemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -588,11 +588,23 @@ struct MyView: View {
                     .autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder)
                     .onChange(of: customBaseURL) { aiIcons.customBaseURL = $0 }
+                // Bare hosts get /v1 appended automatically — show the
+                // address actually used, so the user can see it.
+                if let display = aiIcons.displayBaseURL(for: .custom) {
+                    Text("实际请求地址：\(display)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 TextField("模型名，例如 gpt-image-1", text: $customModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder)
                     .onChange(of: customModel) { aiIcons.customModel = $0 }
+                if AIIconService.isTextOnly(customModel) {
+                    Text("注意：\(customModel) 是文本模型，不能画图，换个可出图的模型（例如 gpt-image-1）")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             }
 
             HStack(spacing: 8) {
@@ -653,15 +665,34 @@ struct MyView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if !modelOptions.isEmpty {
-                Picker("选择模型", selection: Binding(
-                    get: { aiIcons.selectedModel(for: aiIcons.provider) },
-                    set: { aiIcons.saveSelectedModel($0, for: aiIcons.provider) }
-                )) {
+                // Menu (not Picker): text/chat models are shown greyed and
+                // disabled — they cannot draw pictures, and picking one
+                // used to fail later with a bare 403 (gpt-5.5).
+                Menu {
                     ForEach(modelOptions, id: \.self) { id in
-                        Text(AIIconService.isImageCapable(id) ? "\(id)（可出图）" : id).tag(id)
+                        if AIIconService.isTextOnly(id) {
+                            Button("\(id)（文本模型，不能画图）") {}
+                                .disabled(true)
+                        } else {
+                            Button(AIIconService.isImageCapable(id) ? "\(id)（可出图）" : id) {
+                                aiIcons.saveSelectedModel(id, for: aiIcons.provider)
+                            }
+                        }
                     }
+                } label: {
+                    HStack {
+                        Text(aiIcons.selectedModel(for: aiIcons.provider).isEmpty ? "选择模型" : aiIcons.selectedModel(for: aiIcons.provider))
+                            .foregroundStyle(Color.blue)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
                 }
-                .pickerStyle(.menu)
+                Text("灰色的是文本模型，不能画图；选带「可出图」的模型")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if let at = aiIcons.detectedAt {
                     Text("上次刷新：\(at, format: .dateTime.month().day().hour().minute())，可出图的排在前面")
                         .font(.caption)

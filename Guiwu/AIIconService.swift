@@ -28,6 +28,17 @@ import SwiftUI
 /// first, caches the list on-device for offline picking, and saves the
 /// picked model per provider for generation. 豆包 Ark has no documented
 /// /models endpoint, so a 404 there falls back to the default model.
+///
+/// v1.0.5 fixes for the 403 Yuan hit with a custom gateway
+/// (https://wawapii.com, model gpt-5.5):
+/// - Base URLs are normalized: a bare host without a version path gets
+///   /v1 appended (wawapii.com → wawapii.com/v1), and the UI shows the
+///   address actually used. Built-in bases are normalized the same way.
+/// - Text/chat models are greyed out and unpickable in the model menu,
+///   and generateIcon refuses them outright with a plain explanation —
+///   gpt-5.5 is a text model, so /images/generations rejects it (403).
+/// - Generation/list errors now distinguish 401 / 403 / 404 / 429 and
+///   include the provider's own error message (first 200 chars).
 enum AIProvider: String, CaseIterable, Identifiable {
     case gemini = "Gemini"
     case openai = "OpenAI"
@@ -69,6 +80,21 @@ enum AIProvider: String, CaseIterable, Identifiable {
         case .custom: return nil
         }
     }
+}
+
+/// Normalize an OpenAI-compatible base URL: a bare host such as
+/// https://wawapii.com (no version path) gets /v1 appended, because
+/// /models and /images/generations live under /v1. A base that already
+/// has a version path (/v1, /api/v3, …) is left untouched.
+static func normalizedBaseURL(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return trimmed }
+    let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    if path.isEmpty {
+        return trimmed + "/v1"
+    }
+    return trimmed
 }
 
 final class AIIconService: ObservableObject {
@@ -169,19 +195,37 @@ final class AIIconService: ObservableObject {
     /// Effective model + base URL for the selected provider.
     /// Uses the model the user picked from the auto-detected list
     /// (or the built-in default when nothing was picked yet).
+    /// The base URL is normalized (a bare host gets /v1 appended).
     private func endpoint(for provider: AIProvider) -> (model: String, baseURL: String?)? {
         switch provider {
         case .gemini:
             return (selectedModel(for: .gemini), nil)
         case .custom:
-            let base = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let base = Self.normalizedBaseURL(customBaseURL)
             let model = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !base.isEmpty, !model.isEmpty else { return nil }
             return (model, base)
         default:
-            return (selectedModel(for: provider), provider.baseURL)
+            return (selectedModel(for: provider), Self.normalizedBaseURL(provider.baseURL ?? ""))
         }
+    }
+
+    /// The base URL actually used for this provider, after normalization,
+    /// shown in the UI so the user can see the /v1 that was appended.
+    func displayBaseURL(for provider: AIProvider) -> String? {
+        if provider == .custom {
+            let raw = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { return nil }
+            return Self.normalizedBaseURL(raw)
+        }
+        return provider.baseURL.map { Self.normalizedBaseURL($0) }
+    }
+
+    /// True when the raw custom Base URL was missing /v1 and got it appended.
+    var customBaseURLWasNormalized: Bool {
+        let raw = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return false }
+        return Self.normalizedBaseURL(raw) != raw.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
     // MARK: - Model selection (picked from the auto-detected list)
@@ -211,6 +255,22 @@ final class AIIconService: ObservableObject {
         let lower = id.lowercased()
         return ["image", "seedream", "wanx", "gpt-image", "dall-e",
                 "imagen", "flux", "stable-diffusion"].contains { lower.contains($0) }
+    }
+
+    /// Whether a model id is a text/chat model that cannot draw pictures
+    /// (gpt-5.5, claude-*, deepseek-*, plain gemini-flash, …). Such models
+    /// are shown greyed in the picker and blocked from icon generation:
+    /// calling /images/generations with one is rejected by the provider
+    /// (typically 403), which is exactly the error Yuan hit with gpt-5.5.
+    /// Unknown model ids that match neither list are treated as drawable
+    /// (not blocked) — only known text models are blocked.
+    static func isTextOnly(_ id: String) -> Bool {
+        let lower = id.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lower.isEmpty, !isImageCapable(lower) else { return false }
+        let textPrefixes = ["gpt-", "claude", "deepseek", "gemini", "llama",
+                            "qwen", "mistral", "chat", "text-", "embedding",
+                            "tts", "whisper", "o1", "o3", "o4"]
+        return textPrefixes.contains { lower.hasPrefix($0) || lower.contains("/" + $0) }
     }
 
     private static func sortModels(_ ids: [String]) -> [String] {
@@ -273,14 +333,13 @@ final class AIIconService: ObservableObject {
             } else {
                 let base: String
                 if provider == .custom {
-                    base = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    base = Self.normalizedBaseURL(customBaseURL)
                     guard !base.isEmpty else {
                         detectError = "自定义接口缺 Base URL，先填好"
                         return
                     }
                 } else {
-                    base = provider.baseURL!
+                    base = Self.normalizedBaseURL(provider.baseURL!)
                 }
                 ids = try await requestOpenAICompatibleModelIDs(baseURL: base, apiKey: key, provider: provider)
             }
@@ -354,16 +413,36 @@ final class AIIconService: ObservableObject {
     }
 
     private static func modelsListErrorMessage(status: Int, data: Data) -> String {
-        if status == 400 || status == 401 || status == 403 {
-            return "API Key 无效或没有权限（\(status)），检查一下 Key"
+        let detail = Self.providerErrorSnippet(data: data)
+        switch status {
+        case 401:
+            return "Key 无效（401）：Key 填错或已失效，重新复制保存\(detail)"
+        case 403:
+            return "没权限（403）：Key 没有该接口的权限，或余额不足，去服务商控制台检查 Key 权限和余额\(detail)"
+        case 404:
+            return "接口不存在（404）：检查 Base URL 是否带 /v1\(detail)"
+        case 429:
+            return "请求太快被限流了（429），等一会儿再试"
+        default:
+            return "刷新失败（HTTP \(status)）\(detail)"
         }
-        if status == 404 {
-            return "该服务商不支持模型列表接口（404），仍可用默认模型"
+    }
+
+    /// First 200 characters of the provider's own error message, if any
+    /// (OpenAI shape error.message, Gemini shape error.message, or a
+    /// top-level message/msg/detail). Empty string when there is none.
+    private static func providerErrorSnippet(data: Data) -> String {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
+        var message: String?
+        if let error = json["error"] as? [String: Any] {
+            message = error["message"] as? String
         }
-        if status == 429 {
-            return "请求太快被限流了，等一会儿再试"
-        }
-        return "刷新失败（HTTP \(status)）"
+        if message == nil { message = json["message"] as? String }
+        if message == nil { message = json["msg"] as? String }
+        if message == nil { message = json["detail"] as? String }
+        guard let text = message?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return "" }
+        let snippet = String(text.prefix(200))
+        return "。服务商返回：\(snippet)"
     }
 
     // MARK: - Icon storage: Documents/icons/{item-id}.png
@@ -402,6 +481,13 @@ final class AIIconService: ObservableObject {
         }
         guard let endpoint = endpoint(for: provider) else {
             lastError = "自定义接口缺 Base URL 或模型名，先填好"
+            return false
+        }
+        // Text/chat models cannot draw pictures: the provider rejects
+        // /images/generations with them (typically 403). Block it here
+        // with a plain explanation instead of letting the call fail.
+        if Self.isTextOnly(endpoint.model) {
+            lastError = "当前模型 \(endpoint.model) 是文本模型，不能画图。去「我的」→ 可用模型里选一个带「可出图」的模型（例如 gpt-image-1、doubao-seedream、wanx、gemini-2.5-flash-image），再点生成"
             return false
         }
         guard !generatingIDs.contains(item.id) else { return false }
@@ -529,22 +615,21 @@ final class AIIconService: ObservableObject {
     }
 
     private static func httpErrorMessage(status: Int, data: Data) -> String {
-        if status == 400 || status == 401 || status == 403 {
-            return "API Key 无效或没有权限（\(status)），检查一下 Key"
+        let detail = Self.providerErrorSnippet(data: data)
+        switch status {
+        case 400:
+            return "请求被拒（400）：模型名或参数不对，检查模型是不是可出图的\(detail)"
+        case 401:
+            return "Key 无效（401）：Key 填错或已失效，重新复制保存\(detail)"
+        case 403:
+            return "没权限（403）：Key 没有该模型的权限，或该模型没开通、余额不足，去服务商控制台检查 Key 权限、模型开通和余额\(detail)"
+        case 404:
+            return "接口或模型不存在（404）：检查 Base URL 是否带 /v1、模型名是否正确\(detail)"
+        case 429:
+            return "请求太快被限流了（429），等一会儿再试"
+        default:
+            return "生成失败（HTTP \(status)）\(detail)"
         }
-        if status == 429 {
-            return "请求太快被限流了，等一会儿再试"
-        }
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let error = json["error"] as? [String: Any],
-               let message = error["message"] as? String {
-                return "生成失败：\(message)"
-            }
-            if let message = json["message"] as? String {
-                return "生成失败：\(message)"
-            }
-        }
-        return "生成失败（HTTP \(status)）"
     }
 }
 
