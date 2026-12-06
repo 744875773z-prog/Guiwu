@@ -358,8 +358,12 @@ struct ItemCard: View {
         HStack(spacing: 14) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(item.category.color.opacity(0.12))
+                    .fill(item.category.color.opacity(0.28))
                     .frame(width: 56, height: 56)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(item.category.color.opacity(0.4), lineWidth: 1)
+                    )
                 ItemIconView(kind: item.iconKind, size: 56)
             }
             VStack(alignment: .leading, spacing: 5) {
@@ -473,7 +477,7 @@ struct MyView: View {
                     Divider().padding(.leading, 16)
                     statRow(label: "日均成本", value: String(format: "¥%.2f/天", store.totalDailyCost))
                     Divider().padding(.leading, 16)
-                    statRow(label: "版本", value: "归物 1.0.1")
+                    statRow(label: "版本", value: "归物 1.0.2")
                 }
                 .background(Color(.systemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 12))

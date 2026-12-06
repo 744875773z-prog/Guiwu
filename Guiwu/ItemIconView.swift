@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Large, colourful, flat hand-drawn style icons — one per object,
-/// drawn with shapes so they stay crisp and never fall back to a
-/// single grey emoji. Drawn mostly in white/dark with an accent,
-/// so they read on the green item cards.
+/// Auto-generated item icons — one per object, always visible.
+/// Hand-drawn flat icons for the common kinds; SF Symbols for the long
+/// tail; a coloured first-character tile for anything unmatched.
+/// Nothing is ever white-on-white: every icon has a dark shape or a
+/// saturated colour, and the tile behind it is a visible tint.
 struct ItemIconView: View {
     let kind: ItemIconKind
     var size: CGFloat = 56
@@ -20,9 +21,56 @@ struct ItemIconView: View {
             case .powerbank: powerbank
             case .camera: camera
             case .box: box
+            case .headphones: symbol("headphones", color: .purple)
+            case .desktop: symbol("desktopcomputer", color: .indigo)
+            case .speaker: symbol("speaker.wave.3.fill", color: .orange)
+            case .keyboard: symbol("keyboard.fill", color: .gray)
+            case .mouse: symbol("computermouse.fill", color: .gray)
+            case .monitor: symbol("display", color: .blue)
+            case .router: symbol("wifi.router", color: .teal)
+            case .tv: symbol("tv.fill", color: .indigo)
+            case .appliance: symbol("refrigerator.fill", color: .teal)
+            case .bike: symbol("bicycle", color: .green)
+            case .shoes: symbol("shoe.fill", color: .brown)
+            case .clothing: symbol("tshirt.fill", color: .pink)
+            case .bag: symbol("backpack.fill", color: .brown)
+            case .glasses: symbol("eyeglasses", color: .indigo)
+            case .console: symbol("gamecontroller.fill", color: .purple)
+            case .controller: symbol("joystick", color: .purple)
+            case .drone: symbol("airplane", color: .blue)
+            case .car: symbol("car.fill", color: .red)
+            case .book: symbol("book.fill", color: .orange)
+            case .furniture: symbol("sofa.fill", color: .brown)
+            case .instrument: symbol("guitars.fill", color: .orange)
+            case .printer: symbol("printer.fill", color: .gray)
+            case .initial(let ch): initialTile(ch)
             }
         }
         .frame(width: size, height: size)
+    }
+
+    // MARK: - Long-tail kinds: bold saturated SF Symbol, never white
+
+    private func symbol(_ name: String, color: Color) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 30, weight: .bold))
+            .foregroundStyle(color)
+    }
+
+    // MARK: - Fallback: first character on a colour picked from the name
+
+    private func initialTile(_ ch: String) -> some View {
+        let palette: [Color] = [.blue, .purple, .orange, .teal, .pink, .green, .indigo, .red]
+        let hash = ch.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        let color = palette[abs(hash) % palette.count]
+        return ZStack {
+            Circle()
+                .fill(color)
+                .frame(width: 44, height: 44)
+            Text(ch.isEmpty ? "?" : ch)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(.white)
+        }
     }
 
     // MARK: - Phone: white body, blue screen with a white diagonal stripe
@@ -64,20 +112,26 @@ struct ItemIconView: View {
         }
     }
 
-    // MARK: - Laptop: dark base + open screen
+    // MARK: - Laptop: dark navy screen + dark grey base (was pale, read as a phone)
     private var laptop: some View {
         VStack(spacing: 0) {
             RoundedRectangle(cornerRadius: 4)
-                .fill(Color.white)
-                .frame(width: 38, height: 26)
+                .fill(Color(white: 0.18))
+                .frame(width: 40, height: 27)
                 .overlay(
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(Color(red: 0.2, green: 0.4, blue: 0.9))
+                        .fill(Color(red: 0.1, green: 0.3, blue: 0.75))
                         .padding(3)
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color.white)
+                        .frame(width: 4, height: 18)
+                        .rotationEffect(.degrees(20))
+                )
             RoundedRectangle(cornerRadius: 3)
-                .fill(Color(white: 0.85))
-                .frame(width: 46, height: 5)
+                .fill(Color(white: 0.35))
+                .frame(width: 48, height: 6)
         }
     }
 
@@ -121,20 +175,29 @@ struct ItemIconView: View {
         }
     }
 
-    // MARK: - Earbuds case: white case, two buds peeking out
+    // MARK: - Earbuds: DARK slate case + white buds with dark outline.
+    // The old all-white case vanished on the pale frosted tile.
     private var earbuds: some View {
         ZStack {
-            Circle().fill(Color.white).frame(width: 13, height: 13).offset(x: -10, y: -20)
-            Circle().fill(Color.white).frame(width: 13, height: 13).offset(x: 10, y: -20)
-            RoundedRectangle(cornerRadius: 4).fill(Color.white).frame(width: 5, height: 12).offset(x: -10, y: -12)
-            RoundedRectangle(cornerRadius: 4).fill(Color.white).frame(width: 5, height: 12).offset(x: 10, y: -12)
+            Circle().fill(Color.white).frame(width: 13, height: 13)
+                .overlay(Circle().stroke(Color(white: 0.25), lineWidth: 1.5))
+                .offset(x: -10, y: -20)
+            Circle().fill(Color.white).frame(width: 13, height: 13)
+                .overlay(Circle().stroke(Color(white: 0.25), lineWidth: 1.5))
+                .offset(x: 10, y: -20)
+            RoundedRectangle(cornerRadius: 4).fill(Color.white)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(white: 0.25), lineWidth: 1))
+                .frame(width: 5, height: 12).offset(x: -10, y: -12)
+            RoundedRectangle(cornerRadius: 4).fill(Color.white)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(white: 0.25), lineWidth: 1))
+                .frame(width: 5, height: 12).offset(x: 10, y: -12)
             RoundedRectangle(cornerRadius: 10)
-                .fill(Color.white)
+                .fill(Color(white: 0.2))
                 .frame(width: 38, height: 34)
                 .offset(y: 10)
-                .shadow(color: .black.opacity(0.15), radius: 2, x: 0, y: 1)
-            Rectangle().fill(Color.black.opacity(0.12)).frame(width: 38, height: 2).offset(y: 0)
-            Circle().fill(Color(red: 0.2, green: 0.65, blue: 0.35)).frame(width: 6, height: 6).offset(y: 12)
+                .shadow(color: .black.opacity(0.2), radius: 2, x: 0, y: 1)
+            Rectangle().fill(Color.white.opacity(0.25)).frame(width: 38, height: 2).offset(y: 0)
+            Circle().fill(Color(red: 0.2, green: 0.8, blue: 0.4)).frame(width: 7, height: 7).offset(y: 12)
         }
     }
 
@@ -158,7 +221,7 @@ struct ItemIconView: View {
         }
     }
 
-    // MARK: - Action camera: dark body, big lens
+    // MARK: - Camera: dark body, big lens
     private var camera: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 8)
