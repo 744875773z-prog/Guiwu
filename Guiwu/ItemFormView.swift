@@ -3,6 +3,7 @@ import SwiftUI
 struct ItemFormView: View {
     @EnvironmentObject private var store: ItemStore
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var aiIcons = AIIconService.shared
 
     private let existing: GuiwuItem?
 
@@ -12,6 +13,7 @@ struct ItemFormView: View {
     @State private var category: ItemCategory
     @State private var note: String
     @State private var showingDeleteConfirm = false
+    @State private var aiStatus: String?
 
     init(item: GuiwuItem?) {
         self.existing = item
@@ -62,6 +64,52 @@ struct ItemFormView: View {
                             Text("¥\(daily, specifier: "%.2f")/天")
                                 .fontWeight(.semibold)
                         }
+                    }
+                }
+                if let item = existing {
+                    Section("AI 图标") {
+                        HStack {
+                            if aiIcons.generatedIDs.contains(item.id),
+                               let uiImage = UIImage(contentsOfFile: AIIconService.iconURL(for: item.id).path) {
+                                Image(uiImage: uiImage)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            } else {
+                                ItemIconView(kind: item.iconKind, size: 44)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(aiIcons.generatedIDs.contains(item.id) ? "已用 AI 图标" : "用内置图标")
+                                    .font(.subheadline)
+                                Text("服务商：\(aiIcons.provider.rawValue)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                Task {
+                                    aiStatus = nil
+                                    let ok = await aiIcons.generateIcon(for: item)
+                                    aiStatus = ok ? "生成好了" : (aiIcons.lastError ?? "生成失败")
+                                }
+                            } label: {
+                                if aiIcons.generatingIDs.contains(item.id) {
+                                    ProgressView()
+                                } else {
+                                    Text(aiIcons.generatedIDs.contains(item.id) ? "重新生成" : "AI 图标")
+                                }
+                            }
+                            .disabled(aiIcons.generatingIDs.contains(item.id))
+                        }
+                        if let status = aiStatus {
+                            Text(status)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("没有 Key 或生成失败时，继续用内置图标。Key 在「我的」里填。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 if existing != nil {

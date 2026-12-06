@@ -353,6 +353,22 @@ struct ContentView: View {
 struct ItemCard: View {
     let item: GuiwuItem
     var hideAmounts = false
+    @ObservedObject private var aiIcons = AIIconService.shared
+
+    /// AI-generated icon wins when present; otherwise the built-in icon.
+    @ViewBuilder
+    private var itemIcon: some View {
+        if aiIcons.generatedIDs.contains(item.id),
+           let uiImage = UIImage(contentsOfFile: AIIconService.iconURL(for: item.id).path) {
+            Image(uiImage: uiImage)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        } else {
+            ItemIconView(kind: item.iconKind, size: 56)
+        }
+    }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -364,7 +380,7 @@ struct ItemCard: View {
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(item.category.color.opacity(0.4), lineWidth: 1)
                     )
-                ItemIconView(kind: item.iconKind, size: 56)
+                itemIcon
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.name)
@@ -453,7 +469,14 @@ struct FilterView: View {
 
 struct MyView: View {
     @EnvironmentObject private var store: ItemStore
+    @ObservedObject private var aiIcons = AIIconService.shared
     @State private var showingClearConfirm = false
+    @State private var keyText = ""
+    @State private var keySaved = false
+    @State private var customBaseURL = ""
+    @State private var customModel = ""
+    @State private var generatingAll = false
+    @State private var batchResult: String?
 
     var body: some View {
         ScrollView {
@@ -477,11 +500,16 @@ struct MyView: View {
                     Divider().padding(.leading, 16)
                     statRow(label: "日均成本", value: String(format: "¥%.2f/天", store.totalDailyCost))
                     Divider().padding(.leading, 16)
-                    statRow(label: "版本", value: "归物 1.0.2")
+                    statRow(label: "AI 图标", value: "\(aiIcons.generatedIDs.count) 张")
+                    Divider().padding(.leading, 16)
+                    statRow(label: "版本", value: "归物 1.0.3")
                 }
                 .background(Color(.systemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.systemGray5)))
+
+                aiIconSection
+
                 Button(role: .destructive) {
                     showingClearConfirm = true
                 } label: {
@@ -503,6 +531,135 @@ struct MyView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("将删除全部 \(store.items.count) 件物品，此操作不可恢复。")
+        }
+        .onAppear {
+            keyText = ""
+            keySaved = aiIcons.apiKey(for: aiIcons.provider) != nil
+            customBaseURL = aiIcons.customBaseURL
+            customModel = aiIcons.customModel
+        }
+        .onChange(of: aiIcons.provider) { _ in
+            keyText = ""
+            keySaved = aiIcons.apiKey(for: aiIcons.provider) != nil
+            batchResult = nil
+        }
+    }
+
+    // MARK: - AI 图标：多服务商，Key 只存本机钥匙串
+
+    private var aiIconSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "wand.and.stars")
+                    .foregroundStyle(Color.blue)
+                Text("AI 图标")
+                    .font(.headline)
+                Spacer()
+                Text(aiIcons.provider == .gemini ? "gemini-2.5-flash-image" : aiIcons.provider.defaultModel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Text("按物品名自动识别、自动画图标。不填 Key 就一直用内置图标；生成的图只存在本机。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Picker("服务商", selection: $aiIcons.provider) {
+                ForEach(AIProvider.allCases) { provider in
+                    Text(provider.rawValue).tag(provider)
+                }
+            }
+            .pickerStyle(.menu)
+
+            if aiIcons.provider == .custom {
+                TextField("Base URL，例如 https://api.example.com/v1", text: $customBaseURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: customBaseURL) { aiIcons.customBaseURL = $0 }
+                TextField("模型名，例如 gpt-image-1", text: $customModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: customModel) { aiIcons.customModel = $0 }
+            }
+
+            HStack(spacing: 8) {
+                SecureField(keySaved ? "已保存 Key（填新的可覆盖）" : "\(aiIcons.provider.rawValue) API Key", text: $keyText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                Button(keySaved ? "已保存" : "保存") {
+                    if !keyText.isEmpty {
+                        aiIcons.saveKey(keyText, for: aiIcons.provider)
+                        keyText = ""
+                        keySaved = true
+                    }
+                }
+                .disabled(keyText.isEmpty)
+                if keySaved {
+                    Button("清除") {
+                        aiIcons.saveKey("", for: aiIcons.provider)
+                        keySaved = false
+                    }
+                    .foregroundStyle(.red)
+                }
+            }
+            Text(aiIcons.provider.keyHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if aiIcons.provider == .gemini {
+                Text("Key 只存在本机钥匙串，不上传；免费额度一般够画图标。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                Task { await generateAll() }
+            } label: {
+                HStack {
+                    if generatingAll {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "wand.and.stars")
+                    }
+                    Text(generatingAll ? "正在生成…" : "一键为全部物品生成 AI 图标")
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Color.blue)
+                .foregroundStyle(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .disabled(generatingAll || store.items.isEmpty)
+
+            if let result = batchResult {
+                Text(result)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let error = aiIcons.lastError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(14)
+        .background(Color(.systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.systemGray5)))
+    }
+
+    private func generateAll() async {
+        generatingAll = true
+        batchResult = nil
+        let result = await aiIcons.generateAll(for: store.items)
+        generatingAll = false
+        if result.failed == 0 {
+            batchResult = "全部生成好了：\(result.succeeded) 张"
+        } else {
+            batchResult = "生成了 \(result.succeeded) 张，失败 \(result.failed) 张（见上方红字）"
         }
     }
 
