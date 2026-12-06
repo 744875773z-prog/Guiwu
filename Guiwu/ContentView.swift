@@ -502,7 +502,7 @@ struct MyView: View {
                     Divider().padding(.leading, 16)
                     statRow(label: "AI 图标", value: "\(aiIcons.generatedIDs.count) 张")
                     Divider().padding(.leading, 16)
-                    statRow(label: "版本", value: "归物 1.0.3")
+                    statRow(label: "版本", value: "归物 1.0.4")
                 }
                 .background(Color(.systemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -537,15 +537,26 @@ struct MyView: View {
             keySaved = aiIcons.apiKey(for: aiIcons.provider) != nil
             customBaseURL = aiIcons.customBaseURL
             customModel = aiIcons.customModel
+            aiIcons.loadCachedModels(for: aiIcons.provider)
         }
         .onChange(of: aiIcons.provider) { _ in
             keyText = ""
             keySaved = aiIcons.apiKey(for: aiIcons.provider) != nil
             batchResult = nil
+            aiIcons.loadCachedModels(for: aiIcons.provider)
         }
     }
 
     // MARK: - AI 图标：多服务商，Key 只存本机钥匙串
+
+    /// Picker options: detected models, with the currently selected model
+    /// kept at the top even if the fetched list does not contain it.
+    private var modelOptions: [String] {
+        let selected = aiIcons.selectedModel(for: aiIcons.provider)
+        if selected.isEmpty { return aiIcons.detectedModels }
+        if aiIcons.detectedModels.contains(selected) { return aiIcons.detectedModels }
+        return [selected] + aiIcons.detectedModels
+    }
 
     private var aiIconSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -555,7 +566,7 @@ struct MyView: View {
                 Text("AI 图标")
                     .font(.headline)
                 Spacer()
-                Text(aiIcons.provider == .gemini ? "gemini-2.5-flash-image" : aiIcons.provider.defaultModel)
+                Text(aiIcons.selectedModel(for: aiIcons.provider).isEmpty ? "未设置模型" : aiIcons.selectedModel(for: aiIcons.provider))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -612,6 +623,59 @@ struct MyView: View {
                 Text("Key 只存在本机钥匙串，不上传；免费额度一般够画图标。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            // MARK: - 自动识别可用模型：调服务商的模型列表接口
+            HStack {
+                Text("可用模型")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                Spacer()
+                Button {
+                    Task { await aiIcons.fetchModels() }
+                } label: {
+                    HStack(spacing: 4) {
+                        if aiIcons.detecting {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        Text(aiIcons.detecting ? "刷新中…" : "刷新可用模型")
+                    }
+                    .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.blue)
+                .disabled(aiIcons.detecting || aiIcons.apiKey(for: aiIcons.provider) == nil)
+            }
+            if aiIcons.apiKey(for: aiIcons.provider) == nil {
+                Text("先保存 Key 才能刷新可用模型")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !modelOptions.isEmpty {
+                Picker("选择模型", selection: Binding(
+                    get: { aiIcons.selectedModel(for: aiIcons.provider) },
+                    set: { aiIcons.saveSelectedModel($0, for: aiIcons.provider) }
+                )) {
+                    ForEach(modelOptions, id: \.self) { id in
+                        Text(AIIconService.isImageCapable(id) ? "\(id)（可出图）" : id).tag(id)
+                    }
+                }
+                .pickerStyle(.menu)
+                if let at = aiIcons.detectedAt {
+                    Text("上次刷新：\(at, format: .dateTime.month().day().hour().minute())，可出图的排在前面")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("当前模型：\(aiIcons.selectedModel(for: aiIcons.provider).isEmpty ? "未设置" : aiIcons.selectedModel(for: aiIcons.provider))，点上方刷新可自动识别")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let error = aiIcons.detectError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
 
             Button {
